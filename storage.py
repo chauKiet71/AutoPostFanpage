@@ -1,6 +1,7 @@
 """Luu lich dang bai trong SQLite (file posts.db)."""
 from __future__ import annotations
 
+import json
 import sqlite3
 from contextlib import closing
 from dataclasses import dataclass
@@ -18,7 +19,10 @@ CREATE TABLE IF NOT EXISTS posts (
     status       TEXT    NOT NULL DEFAULT 'pending',
     error        TEXT,
     created_at   TEXT    NOT NULL,
-    posted_at    TEXT
+    posted_at    TEXT,
+    page_id      TEXT,
+    page_name    TEXT,
+    images       TEXT             -- JSON: danh sach link anh theo thu tu
 );
 CREATE INDEX IF NOT EXISTS idx_posts_due ON posts(status, scheduled_at);
 """
@@ -33,6 +37,9 @@ class Post:
     scheduled_at: datetime  # UTC
     status: str
     error: str | None
+    page_id: str | None = None
+    page_name: str | None = None
+    images: tuple[str, ...] = ()  # theo thu tu dang; anh dau = image_url
 
 
 def _utc_iso(value: datetime) -> str:
@@ -50,7 +57,16 @@ def _row_to_post(row: sqlite3.Row) -> Post:
         scheduled_at=datetime.fromisoformat(row["scheduled_at"]),
         status=row["status"],
         error=row["error"],
+        page_id=row["page_id"],
+        page_name=row["page_name"],
+        images=_load_images(row["images"], row["image_url"]),
     )
+
+
+def _load_images(raw: str | None, image_url: str | None) -> tuple[str, ...]:
+    if raw:
+        return tuple(json.loads(raw))
+    return (image_url,) if image_url else ()  # bai cu chi co 1 anh
 
 
 class Storage:
@@ -58,6 +74,11 @@ class Storage:
         self._path = path
         with closing(self._connect()) as conn, conn:
             conn.executescript(_SCHEMA)
+            # Nang cap DB cu (truoc khi co nhieu fanpage).
+            cols = {r["name"] for r in conn.execute("PRAGMA table_info(posts)")}
+            for col in ("page_id", "page_name", "images"):
+                if col not in cols:
+                    conn.execute(f"ALTER TABLE posts ADD COLUMN {col} TEXT")
             # Bai dang do khi bot bi tat giua chung -> cho dang lai.
             conn.execute("UPDATE posts SET status=? WHERE status=?", (PENDING, POSTING))
 
@@ -66,13 +87,25 @@ class Storage:
         conn.row_factory = sqlite3.Row
         return conn
 
-    def add(self, chat_id: int, message: str, image_url: str | None, scheduled_at: datetime) -> int:
+    def add(
+        self,
+        chat_id: int,
+        message: str,
+        image_url: str | None,
+        scheduled_at: datetime,
+        page_id: str | None = None,
+        page_name: str | None = None,
+        images: list[str] | tuple[str, ...] | None = None,
+    ) -> int:
+        """`images` (nhieu anh, theo thu tu) uu tien hon `image_url` (1 anh)."""
         now = _utc_iso(datetime.now(timezone.utc))
+        urls = list(images) if images else ([image_url] if image_url else [])
         with closing(self._connect()) as conn, conn:
             cur = conn.execute(
-                "INSERT INTO posts (chat_id, message, image_url, scheduled_at, created_at) "
-                "VALUES (?, ?, ?, ?, ?)",
-                (chat_id, message, image_url, _utc_iso(scheduled_at), now),
+                "INSERT INTO posts (chat_id, message, image_url, scheduled_at, created_at, "
+                "page_id, page_name, images) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (chat_id, message, urls[0] if urls else None, _utc_iso(scheduled_at), now,
+                 page_id, page_name, json.dumps(urls) if urls else None),
             )
             return int(cur.lastrowid)
 

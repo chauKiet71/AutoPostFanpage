@@ -50,3 +50,18 @@ def test_configure_cloudinary_rejects_bad(bad):
 
     with pytest.raises(SystemExit):
         configure_cloudinary(bad)
+
+
+def test_parse_fanpages_keeps_order_and_names_with_spaces():
+    from config import Fanpage, parse_fanpages
+
+    pages = parse_fanpages(" Kiet LEs=1564872973381111 ; Tiếng Trung HuaMei - Hoa Mỹ=42 ;")
+    assert pages == (Fanpage("Kiet LEs", "1564872973381111"), Fanpage("Tiếng Trung HuaMei - Hoa Mỹ", "42"))
+
+
+@pytest.mark.parametrize("raw", ["", "  ", "KhongCoID", "Ten=abc", "=123", "A=1;B=1"])
+def test_parse_fanpages_rejects(raw):
+    from config import parse_fanpages
+
+    with pytest.raises(SystemExit):
+        parse_fanpages(raw)
