@@ -26,6 +26,9 @@ Telegram ──> bot.py ──(ảnh)──> Cloudinary
    - `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET`: Cloudinary → Dashboard.
      (Hoặc dùng một biến `CLOUDINARY_URL=cloudinary://key:secret@cloud_name` thay cho 3 biến trên.)
    - `ALLOWED_USER_IDS`: để trống lần đầu (xem bước 4).
+   - `FANPAGES`: các fanpage được chọn khi đăng, dạng `Tên=PageID;Tên khác=PageID`.
+     Có từ 2 fanpage trở lên thì bot hiện nút chọn fanpage (và nút "Tất cả fanpage").
+     Trên Make, ô **Page** của 2 module Facebook phải map `{{1.page_id}}`.
 3. Chạy bot:
    ```powershell
    .venv\Scripts\python bot.py

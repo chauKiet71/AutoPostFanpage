@@ -55,14 +55,24 @@ async def upload_image(data: bytes, folder: str = "fanpage") -> str:
 async def send_to_make(
     webhook_url: str,
     message: str,
-    image_url: str | None,
+    images: list[str] | tuple[str, ...] | str | None,
     api_key: str | None = None,
     timeout: float = 30.0,
+    page_id: str | None = None,
 ) -> None:
-    """Gui bai sang Make. Make tra 'Accepted' la da nhan, chua chac Facebook da dang."""
-    payload: dict[str, str] = {"message": message}
-    if image_url:
-        payload["image_url"] = image_url  # bo han truong nay khi khong co anh
+    """Gui bai sang Make. Make tra 'Accepted' la da nhan, chua chac Facebook da dang.
+
+    - image_url: anh dau tien (Router tren Make dung truong nay de chon nhanh "Co anh").
+    - photos: tat ca anh theo thu tu, dung dinh dang o Photos cua module
+      "Create a Post with Photos": [{"type": "url", "url": ...}, ...].
+    """
+    urls = [images] if isinstance(images, str) else [u for u in (images or []) if u]
+    payload: dict = {"message": message}
+    if urls:  # bo han cac truong anh khi khong co anh
+        payload["image_url"] = urls[0]
+        payload["photos"] = [{"type": "url", "url": u} for u in urls]
+    if page_id:
+        payload["page_id"] = page_id
     headers = {"x-make-apikey": api_key} if api_key else {}
 
     try:

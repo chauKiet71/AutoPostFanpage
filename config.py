@@ -9,6 +9,12 @@ from dotenv import load_dotenv
 
 
 @dataclass(frozen=True)
+class Fanpage:
+    name: str
+    page_id: str
+
+
+@dataclass(frozen=True)
 class Config:
     telegram_token: str
     allowed_user_ids: frozenset[int]
@@ -18,6 +24,7 @@ class Config:
     timezone: ZoneInfo
     db_path: str
     check_interval_seconds: int
+    fanpages: tuple[Fanpage, ...]
 
 
 def _require(name: str) -> str:
@@ -47,6 +54,27 @@ def _cloudinary_url() -> str:
     return url
 
 
+def parse_fanpages(raw: str) -> tuple[Fanpage, ...]:
+    """FANPAGES="Ten 1=ID1;Ten 2=ID2" -> danh sach fanpage (giu thu tu)."""
+    pages: list[Fanpage] = []
+    for item in raw.split(";"):
+        item = item.strip()
+        if not item:
+            continue
+        name, sep, page_id = item.rpartition("=")
+        name, page_id = name.strip(), page_id.strip()
+        if not sep or not name or not page_id.isdigit():
+            raise SystemExit(
+                f"FANPAGES sai dinh dang o '{item}'. Dung dang: Ten fanpage=ID;Ten khac=ID"
+            )
+        if any(p.page_id == page_id for p in pages):
+            raise SystemExit(f"FANPAGES bi trung ID {page_id}.")
+        pages.append(Fanpage(name=name, page_id=page_id))
+    if not pages:
+        raise SystemExit("Thieu FANPAGES trong file .env. Vi du: FANPAGES=Kiet LEs=1564872973381111")
+    return tuple(pages)
+
+
 def load_config() -> Config:
     load_dotenv()
 
@@ -66,4 +94,5 @@ def load_config() -> Config:
         timezone=ZoneInfo(os.getenv("TIMEZONE", "Asia/Ho_Chi_Minh")),
         db_path=os.getenv("DB_PATH", "posts.db"),
         check_interval_seconds=int(os.getenv("CHECK_INTERVAL_SECONDS", "30")),
+        fanpages=parse_fanpages(os.getenv("FANPAGES", "")),
     )

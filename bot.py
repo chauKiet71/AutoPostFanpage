@@ -10,10 +10,11 @@ import logging
 from datetime import datetime, timezone
 from functools import wraps
 
-from telegram import Message, Update
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Message, Update
 from telegram.constants import ParseMode
 from telegram.ext import (
     Application,
+    CallbackQueryHandler,
     CommandHandler,
     ContextTypes,
     ConversationHandler,
@@ -21,7 +22,7 @@ from telegram.ext import (
     filters,
 )
 
-from config import Config, load_config
+from config import Config, Fanpage, load_config
 from parsing import ParseError, format_dt, parse_when
 from publisher import PublishError, configure_cloudinary, send_to_make, upload_image
 from storage import Storage
@@ -32,17 +33,18 @@ logging.getLogger("apscheduler").setLevel(logging.WARNING)  # khong log moi 30 g
 log = logging.getLogger("fanpage-bot")
 
 # Cac buoc cua cuoc hoi thoai tao bai
-ASK_PHOTO, ASK_CONTENT, ASK_TIME = range(3)
+ASK_PHOTO, ASK_CONTENT, ASK_TIME, ASK_PAGE = range(4)
 
 IMAGE = filters.PHOTO | filters.Document.IMAGE
 TEXT = filters.TEXT & ~filters.COMMAND
 
 HELP_TEXT = (
-    "<b>Cách lên lịch đăng bài (3 bước)</b>\n"
+    "<b>Cách lên lịch đăng bài</b>\n"
     "1️⃣ Gửi <b>ảnh</b> (hoặc gõ /dangbai rồi /boqua nếu bài không có ảnh)\n"
     "2️⃣ Gửi <b>nội dung</b> bài viết\n"
     "3️⃣ Gửi <b>thời gian đăng</b>, ví dụ <code>01/12/2026 09:00</code>, "
-    "<code>9h30 01/12</code>, <code>21:00</code> (hôm nay) hoặc <code>ngay</code>\n\n"
+    "<code>9h30 01/12</code>, <code>21:00</code> (hôm nay) hoặc <code>ngay</code>\n"
+    "4️⃣ Bấm nút chọn <b>fanpage</b> (nếu có nhiều fanpage)\n\n"
     "<b>Lệnh</b>\n"
     "/dangbai – bắt đầu bài mới\n"
     "/boqua – bỏ qua bước hiện tại (ảnh hoặc nội dung)\n"
@@ -105,8 +107,9 @@ async def cmd_list(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         preview = (p.message or "(không có chữ)").replace("\n", " ")
         if len(preview) > 60:
             preview = preview[:60] + "…"
-        icon = "🖼" if p.image_url else "📝"
-        lines.append(f"#{p.id} · {format_dt(p.scheduled_at, tz)} · {icon} {html.escape(preview)}")
+        icon = f"🖼×{len(p.images)}" if p.images else "📝"
+        page = f" · {html.escape(p.page_name)}" if p.page_name else ""
+        lines.append(f"#{p.id} · {format_dt(p.scheduled_at, tz)}{page} · {icon} {html.escape(preview)}")
     await update.effective_message.reply_text("\n".join(lines), parse_mode=ParseMode.HTML)
 
 
@@ -138,10 +141,16 @@ def _draft(context: ContextTypes.DEFAULT_TYPE) -> dict:
     return context.user_data.setdefault("draft", {})
 
 
-def _is_same_album(message: Message, draft: dict) -> bool:
-    """Telegram gui album thanh nhieu tin nhan rieng; chi dung anh dau."""
-    group = message.media_group_id
-    return bool(group) and draft.get("media_group_id") == group
+MAX_IMAGES = 10  # Facebook/Telegram album toi da 10 anh
+
+
+def _images(draft: dict) -> list[tuple[int, str]]:
+    """Danh sach (message_id, url) da upload, de sap xep theo thu tu gui."""
+    return draft.setdefault("images", [])
+
+
+def _ordered_urls(draft: dict) -> list[str]:
+    return [url for _, url in sorted(draft.get("images", []))]
 
 
 async def _download_image(message: Message) -> bytes | None:
@@ -154,21 +163,39 @@ async def _download_image(message: Message) -> bytes | None:
     return bytes(await file.download_as_bytearray())
 
 
-async def _save_image(message: Message, draft: dict) -> bool:
-    """Tai anh tu Telegram -> Cloudinary, luu link vao ban nhap."""
-    status = await message.reply_text("⏳ Đang tải ảnh lên…")
+async def _add_image(message: Message, draft: dict) -> bool:
+    """Tai anh tu Telegram -> Cloudinary, them vao ban nhap.
+
+    Album: Telegram gui moi anh 1 tin nhan rieng, cung media_group_id.
+    Ca album dung chung 1 tin nhan trang thai de khong spam.
+    """
+    images = _images(draft)
+    group = message.media_group_id
+    albums: dict = draft.setdefault("album_status", {})
+    status: Message | None = albums.get(group) if group else None
+
+    if len(images) >= MAX_IMAGES:
+        if not draft.get("warned_max"):
+            draft["warned_max"] = True
+            await message.reply_text(f"⚠️ Mỗi bài tối đa {MAX_IMAGES} ảnh, các ảnh sau bị bỏ qua.")
+        return False
+
+    if status is None:
+        status = await message.reply_text("⏳ Đang tải ảnh lên…")
+        if group:
+            albums[group] = status
     try:
         data = await _download_image(message)
         if data is None:
             await status.edit_text("⚠️ File gửi lên không phải ảnh. Hãy gửi lại ảnh.")
             return False
-        draft["image_url"] = await upload_image(data)
+        url = await upload_image(data)
     except PublishError as exc:
         await status.edit_text(f"❌ {exc}\nHãy gửi lại ảnh hoặc /boqua.")
         return False
-    draft["media_group_id"] = message.media_group_id
-    note = "\n(Mỗi bài chỉ đăng 1 ảnh – dùng ảnh đầu tiên của album.)" if message.media_group_id else ""
-    await status.edit_text(f"✅ Đã nhận ảnh.{note}")
+
+    images.append((message.message_id, url))
+    await status.edit_text(f"✅ Đã nhận {len(images)} ảnh.")
     return True
 
 
@@ -176,7 +203,8 @@ async def _save_image(message: Message, draft: dict) -> bool:
 async def start_new(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     context.user_data["draft"] = {}
     await update.effective_message.reply_text(
-        "📝 Bài mới.\n1️⃣ Gửi <b>ảnh</b> cho bài viết, hoặc /boqua nếu bài chỉ có chữ.",
+        "📝 Bài mới.\n1️⃣ Gửi <b>ảnh</b> (1 ảnh hoặc album tối đa 10 ảnh), "
+        "hoặc /boqua nếu bài chỉ có chữ.",
         parse_mode=ParseMode.HTML,
     )
     return ASK_PHOTO
@@ -191,19 +219,20 @@ async def start_with_photo(update: Update, context: ContextTypes.DEFAULT_TYPE) -
 
 @authorized
 async def got_photo(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    """Anh dau tien cua bai (le hoac anh dau album)."""
     message = update.effective_message
-    draft = _draft(context)
-    if _is_same_album(message, draft):
-        return ASK_CONTENT
-    if not await _save_image(message, draft):
+    if not await _add_image(message, _draft(context)):
         return ASK_PHOTO
-    await message.reply_text(ASK_CONTENT_TEXT, parse_mode=ParseMode.HTML)
+    await message.reply_text(
+        ASK_CONTENT_TEXT + "\n(Muốn thêm ảnh thì cứ gửi tiếp ảnh trước khi gửi nội dung.)",
+        parse_mode=ParseMode.HTML,
+    )
     return ASK_CONTENT
 
 
 @authorized
 async def skip_photo(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
-    _draft(context).pop("image_url", None)
+    _draft(context).pop("images", None)
     await update.effective_message.reply_text(
         "Bài không có ảnh.\n" + ASK_CONTENT_TEXT, parse_mode=ParseMode.HTML
     )
@@ -217,14 +246,9 @@ async def need_photo(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
 
 
 @authorized
-async def replace_photo(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
-    """Gui them anh o buoc noi dung -> doi anh (tru anh cung album)."""
-    message = update.effective_message
-    draft = _draft(context)
-    if _is_same_album(message, draft):
-        return ASK_CONTENT
-    if await _save_image(message, draft):
-        await message.reply_text("Đã đổi sang ảnh mới.\n" + ASK_CONTENT_TEXT, parse_mode=ParseMode.HTML)
+async def more_photo(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    """Anh tiep theo o buoc noi dung: anh con lai cua album hoac anh gui them."""
+    await _add_image(update.effective_message, _draft(context))
     return ASK_CONTENT
 
 
@@ -238,7 +262,7 @@ async def got_content(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int
 @authorized
 async def skip_content(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     draft = _draft(context)
-    if not draft.get("image_url"):
+    if not draft.get("images"):
         await update.effective_message.reply_text(
             "Bài không có ảnh thì phải có nội dung. Hãy gửi nội dung bài viết."
         )
@@ -260,16 +284,63 @@ async def got_time(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
         await message.reply_text(f"⚠️ {exc}\nHãy gửi lại thời gian, hoặc /huybo để hủy bài.")
         return ASK_TIME
 
+    draft = _draft(context)
+    draft["when"], draft["immediate"] = when, immediate
+
+    if len(cfg.fanpages) == 1:  # chi 1 fanpage -> khong can hoi
+        return await _finish(message, context, list(cfg.fanpages))
+
+    buttons = [[InlineKeyboardButton(p.name, callback_data=f"page:{i}")]
+               for i, p in enumerate(cfg.fanpages)]
+    buttons.append([InlineKeyboardButton("📢 Tất cả fanpage", callback_data="page:all")])
+    await message.reply_text("4️⃣ Chọn <b>fanpage</b> để đăng:", parse_mode=ParseMode.HTML,
+                             reply_markup=InlineKeyboardMarkup(buttons))
+    return ASK_PAGE
+
+
+@authorized
+async def got_page(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    query = update.callback_query
+    await query.answer()
+    pages = _cfg(context).fanpages
+    choice = query.data.removeprefix("page:")
+    if choice == "all":
+        chosen = list(pages)
+    elif choice.isdigit() and int(choice) < len(pages):
+        chosen = [pages[int(choice)]]
+    else:  # nut cu tu cau hinh truoc -> hoi lai
+        await query.message.reply_text("Nút này đã cũ. Hãy chọn lại fanpage ở tin nhắn mới nhất.")
+        return ASK_PAGE
+    await query.edit_message_text("4️⃣ Fanpage: " + ", ".join(p.name for p in chosen))
+    return await _finish(query.message, context, chosen)
+
+
+async def need_page(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    await update.effective_message.reply_text("4️⃣ Hãy bấm nút để chọn fanpage, hoặc /huybo để hủy.")
+    return ASK_PAGE
+
+
+async def _finish(message: Message, context: ContextTypes.DEFAULT_TYPE, pages: list[Fanpage]) -> int:
+    """Luu 1 bai cho moi fanpage da chon."""
+    cfg = _cfg(context)
     draft = context.user_data.pop("draft", {})
-    post_id = _db(context).add(message.chat_id, draft.get("message", ""), draft.get("image_url"), when)
+    when, immediate = draft["when"], draft["immediate"]
+    ids = [
+        _db(context).add(message.chat_id, draft.get("message", ""), None, when,
+                         page_id=p.page_id, page_name=p.name, images=_ordered_urls(draft))
+        for p in pages
+    ]
+    label = ", ".join(f"#{i}" for i in ids)
+    where = ", ".join(p.name for p in pages)
 
     if immediate:
-        await message.reply_text(f"🚀 Bài #{post_id} đang được đăng…")
+        await message.reply_text(f"🚀 Bài {label} đang được đăng lên {where}…")
         context.job_queue.run_once(publish_due_posts, when=0)
     else:
+        cancel = " · ".join(f"/huy {i}" for i in ids)
         await message.reply_text(
-            f"✅ Đã lên lịch bài #{post_id} lúc {format_dt(when, cfg.timezone)}.\n"
-            f"Hủy: /huy {post_id} · Xem lịch: /list"
+            f"✅ Đã lên lịch bài {label} lúc {format_dt(when, cfg.timezone)} trên {where}.\n"
+            f"Hủy: {cancel} · Xem lịch: /list"
         )
     return ConversationHandler.END
 
@@ -301,7 +372,8 @@ async def publish_due_posts(context: ContextTypes.DEFAULT_TYPE) -> None:
     db = _db(context)
     for post in db.claim_due(datetime.now(timezone.utc)):
         try:
-            await send_to_make(cfg.make_webhook_url, post.message, post.image_url, cfg.make_api_key)
+            await send_to_make(cfg.make_webhook_url, post.message, post.images, cfg.make_api_key,
+                               page_id=post.page_id or cfg.fanpages[0].page_id)
         except PublishError as exc:
             log.error("Dang bai #%s that bai: %s", post.id, exc)
             db.mark_failed(post.id, str(exc))
@@ -309,7 +381,8 @@ async def publish_due_posts(context: ContextTypes.DEFAULT_TYPE) -> None:
             continue
         db.mark_posted(post.id)
         log.info("Da gui bai #%s sang Make", post.id)
-        await _notify(context, post.chat_id, f"📤 Đã gửi bài #{post.id} sang Make để đăng lên fanpage.")
+        where = post.page_name or cfg.fanpages[0].name
+        await _notify(context, post.chat_id, f"📤 Đã gửi bài #{post.id} sang Make để đăng lên {where}.")
 
 
 async def _notify(context: ContextTypes.DEFAULT_TYPE, chat_id: int, text: str) -> None:
@@ -334,9 +407,13 @@ def build_conversation() -> ConversationHandler:
             ASK_CONTENT: [
                 MessageHandler(TEXT, got_content),
                 CommandHandler("boqua", skip_content),
-                MessageHandler(IMAGE, replace_photo),
+                MessageHandler(IMAGE, more_photo),
             ],
             ASK_TIME: [MessageHandler(TEXT, got_time)],
+            ASK_PAGE: [
+                CallbackQueryHandler(got_page, pattern=r"^page:"),
+                MessageHandler(filters.ALL & ~filters.COMMAND, need_page),
+            ],
             ConversationHandler.TIMEOUT: [MessageHandler(filters.ALL, draft_timeout)],
         },
         fallbacks=[
