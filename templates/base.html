@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="csrf-token" content="{{ csrf_token }}">
+  <title>{% block title %}Lịch đăng Fanpage{% endblock %}</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/htmx.org@2.0.4" defer></script>
+  {% block head %}{% endblock %}
+</head>
+<body class="bg-slate-50 text-slate-800 min-h-screen" hx-headers='{"X-CSRF-Token": "{{ csrf_token }}"}'>
+  {% if logged_in %}
+  <nav class="bg-white border-b border-slate-200 sticky top-0 z-20">
+    <div class="max-w-5xl mx-auto px-4 h-14 flex items-center gap-1 sm:gap-4 text-sm">
+      <a href="/" class="font-semibold text-blue-600 mr-auto whitespace-nowrap">📅 <span class="hidden sm:inline">Lịch Fanpage</span></a>
+      <a href="/posts/new" class="px-3 py-2 rounded-lg bg-blue-600 text-white hover:bg-blue-700 whitespace-nowrap">+ Tạo bài</a>
+      <a href="/" class="px-2 py-2 rounded hover:bg-slate-100 whitespace-nowrap">Danh sách</a>
+      <a href="/calendar" class="px-2 py-2 rounded hover:bg-slate-100">Lịch</a>
+      <a href="/fanpages" class="px-2 py-2 rounded hover:bg-slate-100">Fanpage</a>
+      <button hx-post="/logout" class="px-2 py-2 rounded hover:bg-slate-100 text-slate-500">Thoát</button>
+    </div>
+  </nav>
+  {% endif %}
+  <main class="max-w-5xl mx-auto px-4 py-6">{% block content %}{% endblock %}</main>
+  <script src="/static/common.js"></script>
+  {% block scripts %}{% endblock %}
+</body>
+</html>

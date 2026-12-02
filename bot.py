@@ -69,6 +69,11 @@ def _db(context: ContextTypes.DEFAULT_TYPE) -> Storage:
     return context.bot_data["storage"]
 
 
+def _pages(context: ContextTypes.DEFAULT_TYPE) -> list:
+    """Fanpage dang bat (quan ly tren web); DB chua co thi dung FANPAGES."""
+    return _db(context).list_fanpages(enabled_only=True) or list(_cfg(context).fanpages)
+
+
 def authorized(handler):
     """Chi cho phep cac Telegram ID trong ALLOWED_USER_IDS."""
 
@@ -287,11 +292,11 @@ async def got_time(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     draft = _draft(context)
     draft["when"], draft["immediate"] = when, immediate
 
-    if len(cfg.fanpages) == 1:  # chi 1 fanpage -> khong can hoi
-        return await _finish(message, context, list(cfg.fanpages))
+    pages = _pages(context)
+    if len(pages) == 1:  # chi 1 fanpage -> khong can hoi
+        return await _finish(message, context, pages)
 
-    buttons = [[InlineKeyboardButton(p.name, callback_data=f"page:{i}")]
-               for i, p in enumerate(cfg.fanpages)]
+    buttons = [[InlineKeyboardButton(p.name, callback_data=f"page:{p.page_id}")] for p in pages]
     buttons.append([InlineKeyboardButton("📢 Tất cả fanpage", callback_data="page:all")])
     await message.reply_text("4️⃣ Chọn <b>fanpage</b> để đăng:", parse_mode=ParseMode.HTML,
                              reply_markup=InlineKeyboardMarkup(buttons))
@@ -302,12 +307,12 @@ async def got_time(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
 async def got_page(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     query = update.callback_query
     await query.answer()
-    pages = _cfg(context).fanpages
+    pages = _pages(context)
     choice = query.data.removeprefix("page:")
     if choice == "all":
         chosen = list(pages)
-    elif choice.isdigit() and int(choice) < len(pages):
-        chosen = [pages[int(choice)]]
+    elif any(p.page_id == choice for p in pages):
+        chosen = [p for p in pages if p.page_id == choice]
     else:  # nut cu tu cau hinh truoc -> hoi lai
         await query.message.reply_text("Nút này đã cũ. Hãy chọn lại fanpage ở tin nhắn mới nhất.")
         return ASK_PAGE
@@ -335,7 +340,8 @@ async def _finish(message: Message, context: ContextTypes.DEFAULT_TYPE, pages: l
 
     if immediate:
         await message.reply_text(f"🚀 Bài {label} đang được đăng lên {where}…")
-        context.job_queue.run_once(publish_due_posts, when=0)
+        if cfg.run_scheduler:
+            context.job_queue.run_once(publish_due_posts, when=0)
     else:
         cancel = " · ".join(f"/huy {i}" for i in ids)
         await message.reply_text(
@@ -373,7 +379,8 @@ async def publish_due_posts(context: ContextTypes.DEFAULT_TYPE) -> None:
     for post in db.claim_due(datetime.now(timezone.utc)):
         try:
             await send_to_make(cfg.make_webhook_url, post.message, post.images, cfg.make_api_key,
-                               page_id=post.page_id or cfg.fanpages[0].page_id)
+                               page_id=post.page_id or cfg.fanpages[0].page_id,
+                               video_url=post.video_url)
         except PublishError as exc:
             log.error("Dang bai #%s that bai: %s", post.id, exc)
             db.mark_failed(post.id, str(exc))
@@ -434,6 +441,7 @@ def main() -> None:
     app = Application.builder().token(cfg.telegram_token).build()
     app.bot_data["config"] = cfg
     app.bot_data["storage"] = Storage(cfg.db_path)
+    app.bot_data["storage"].seed_fanpages(cfg.fanpages)
 
     private = filters.ChatType.PRIVATE
     # Lenh chung dang ky truoc -> dung duoc ca khi dang soan bai.
@@ -443,7 +451,10 @@ def main() -> None:
     app.add_handler(build_conversation())
     app.add_handler(MessageHandler(TEXT & private, outside_conversation))
 
-    app.job_queue.run_repeating(publish_due_posts, interval=cfg.check_interval_seconds, first=5)
+    if cfg.run_scheduler:
+        app.job_queue.run_repeating(publish_due_posts, interval=cfg.check_interval_seconds, first=5)
+    else:
+        log.warning("BOT_RUN_SCHEDULER=false: bot chi luu bai, web app se dang bai.")
     log.info("Bot dang chay. Nhan Ctrl+C de dung.")
     app.run_polling(allowed_updates=Update.ALL_TYPES)
 

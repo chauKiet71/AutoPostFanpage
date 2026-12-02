@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="flex flex-wrap items-center gap-2 mb-4">
+  <div class="flex bg-white rounded-xl border border-slate-200 p-1 text-sm overflow-x-auto">
+    {% for key, item in tabs.items() %}
+    <a href="/?tab={{ key }}&page_id={{ page_id }}"
+       class="px-3 py-1.5 rounded-lg whitespace-nowrap {{ 'bg-blue-600 text-white' if key == tab else 'hover:bg-slate-100' }}">{{ item[0] }}</a>
+    {% endfor %}
+  </div>
+  <form method="get" class="ml-auto">
+    <input type="hidden" name="tab" value="{{ tab }}">
+    <select name="page_id" onchange="this.form.submit()" class="border border-slate-300 rounded-lg px-2 py-1.5 text-sm bg-white">
+      <option value="">Tất cả fanpage</option>
+      {% for p in all_fanpages %}<option value="{{ p.page_id }}" {{ 'selected' if p.page_id == page_id }}>{{ p.name }}</option>{% endfor %}
+    </select>
+  </form>
+</div>
+<div id="posts" hx-get="/partials/posts?tab={{ tab }}&page_id={{ page_id }}"
+     hx-trigger="load, postsChanged from:body, every 30s">
+  <p class="text-slate-400 text-sm">Đang tải…</p>
+</div>
+{% endblock %}
