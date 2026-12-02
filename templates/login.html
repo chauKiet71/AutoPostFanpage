@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}Đăng nhập{% endblock %}
+{% block content %}
+<form method="post" action="/login" class="max-w-sm mx-auto mt-16 bg-white rounded-2xl shadow p-6 space-y-4">
+  <h1 class="text-xl font-semibold text-center">📅 Lịch đăng Fanpage</h1>
+  {% if error %}<p class="text-sm text-red-600 bg-red-50 rounded p-2">{{ error }}</p>{% endif %}
+  <label class="block text-sm">Tài khoản
+    <input name="username" autocomplete="username" required autofocus
+           class="mt-1 w-full border border-slate-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500">
+  </label>
+  <label class="block text-sm">Mật khẩu
+    <input name="password" type="password" autocomplete="current-password" required
+           class="mt-1 w-full border border-slate-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500">
+  </label>
+  <button class="w-full bg-blue-600 hover:bg-blue-700 text-white rounded-lg py-2 font-medium">Đăng nhập</button>
+</form>
+{% endblock %}

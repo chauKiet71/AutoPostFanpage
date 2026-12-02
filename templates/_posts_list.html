@@ -1,0 +1,46 @@
+{% set colors = {'pending': 'bg-amber-100 text-amber-800', 'posting': 'bg-blue-100 text-blue-800',
+                 'posted': 'bg-green-100 text-green-800', 'failed': 'bg-red-100 text-red-800',
+                 'cancelled': 'bg-slate-200 text-slate-600'} %}
+{% if not posts %}
+<div class="text-center text-slate-400 py-16 bg-white rounded-2xl border border-dashed border-slate-300">
+  Chưa có bài nào. <a href="/posts/new" class="text-blue-600 underline">Tạo bài mới</a>
+</div>
+{% endif %}
+<ul class="space-y-3">
+{% for p in posts %}
+  <li class="bg-white rounded-2xl border border-slate-200 p-3 flex gap-3">
+    <div class="w-20 h-20 sm:w-24 sm:h-24 shrink-0 rounded-xl bg-slate-100 overflow-hidden relative flex items-center justify-center text-2xl">
+      {% if p.media_type == 'video' %}
+        <img src="{{ thumb_url(p.video_url, true) }}" alt="" class="w-full h-full object-cover" loading="lazy">
+        <span class="absolute inset-0 flex items-center justify-center text-white text-xl drop-shadow">▶</span>
+      {% elif p.images %}
+        <img src="{{ thumb_url(p.images[0]) }}" alt="" class="w-full h-full object-cover" loading="lazy">
+        {% if p.images|length > 1 %}<span class="absolute bottom-1 right-1 text-xs bg-black/60 text-white rounded px-1">+{{ p.images|length - 1 }}</span>{% endif %}
+      {% else %}📝{% endif %}
+    </div>
+    <div class="min-w-0 flex-1">
+      <div class="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500">
+        <span class="font-medium text-slate-700">#{{ p.id }}</span>
+        <span>🕒 {{ p.scheduled_at|local }}</span>
+        <span>· {{ p.page_name or 'Chưa chọn fanpage' }}</span>
+        <span class="rounded-full px-2 py-0.5 {{ colors[p.status] }}">{{ STATUS_LABEL[p.status] }}</span>
+        {% if p.chat_id != 0 %}<span class="rounded-full px-2 py-0.5 bg-sky-50 text-sky-700">Telegram</span>{% endif %}
+      </div>
+      <p class="mt-1 text-sm whitespace-pre-line line-clamp-3 break-words">{{ p.message or '(không có nội dung)' }}</p>
+      {% if p.error %}<p class="mt-1 text-xs text-red-600 break-words">⚠ {{ p.error }}</p>{% endif %}
+      <div class="mt-2 flex flex-wrap gap-2 text-sm">
+        {% if p.status == 'pending' %}
+          <a href="/posts/{{ p.id }}/edit" class="px-3 py-1 rounded-lg border border-slate-300 hover:bg-slate-50">Sửa</a>
+          <button onclick="postAction('DELETE', '/api/posts/{{ p.id }}', null, 'Hủy bài #{{ p.id }}?')"
+                  class="px-3 py-1 rounded-lg border border-red-200 text-red-600 hover:bg-red-50">Hủy</button>
+        {% endif %}
+        {% if p.status == 'failed' %}
+          <button onclick="postAction('POST', '/api/posts/{{ p.id }}/retry', {post_now: true}, 'Đăng lại bài #{{ p.id }} ngay?')"
+                  class="px-3 py-1 rounded-lg border border-blue-200 text-blue-700 hover:bg-blue-50">Đăng lại ngay</button>
+        {% endif %}
+        <a href="/posts/new?from_id={{ p.id }}" class="px-3 py-1 rounded-lg border border-slate-300 hover:bg-slate-50">Nhân bản</a>
+      </div>
+    </div>
+  </li>
+{% endfor %}
+</ul>

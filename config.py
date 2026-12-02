@@ -25,6 +25,38 @@ class Config:
     db_path: str
     check_interval_seconds: int
     fanpages: tuple[Fanpage, ...]
+    run_scheduler: bool = True
+
+
+@dataclass(frozen=True)
+class WebConfig:
+    admin_username: str
+    admin_password_hash: str
+    session_secret: str
+    cookie_secure: bool
+    make_webhook_url: str
+    make_api_key: str | None
+    cloudinary_url: str
+    timezone: ZoneInfo
+    db_path: str
+    check_interval_seconds: int
+    fanpages: tuple[Fanpage, ...]
+    max_video_mb: int
+    video_enabled: bool
+    run_scheduler: bool
+    upload_folder: str
+    make_pages_webhook_url: str | None = None
+
+
+def _bool(name: str, default: bool) -> bool:
+    raw = os.getenv(name, "").strip().lower()
+    if not raw:
+        return default
+    if raw in ("1", "true", "yes", "on"):
+        return True
+    if raw in ("0", "false", "no", "off"):
+        return False
+    raise SystemExit(f"{name} phai la true/false.")
 
 
 def _require(name: str) -> str:
@@ -95,4 +127,34 @@ def load_config() -> Config:
         db_path=os.getenv("DB_PATH", "posts.db"),
         check_interval_seconds=int(os.getenv("CHECK_INTERVAL_SECONDS", "30")),
         fanpages=parse_fanpages(os.getenv("FANPAGES", "")),
+        run_scheduler=_bool("BOT_RUN_SCHEDULER", True),
+    )
+
+
+def load_web_config() -> WebConfig:
+    load_dotenv()
+    secret = _require("SESSION_SECRET")
+    if len(secret) < 32:
+        raise SystemExit("SESSION_SECRET phai dai it nhat 32 ky tu ngau nhien.")
+    pw_hash = _require("ADMIN_PASSWORD_HASH")
+    if not pw_hash.startswith("$2"):
+        raise SystemExit("ADMIN_PASSWORD_HASH phai la bcrypt hash (chay: python hash_password.py).")
+    return WebConfig(
+        admin_username=_require("ADMIN_USERNAME"),
+        admin_password_hash=pw_hash,
+        session_secret=secret,
+        cookie_secure=_bool("SESSION_COOKIE_SECURE", True),
+        make_webhook_url=_require("MAKE_WEBHOOK_URL"),
+        make_api_key=os.getenv("MAKE_API_KEY", "").strip() or None,
+        cloudinary_url=_cloudinary_url(),
+        timezone=ZoneInfo(os.getenv("TIMEZONE", "Asia/Ho_Chi_Minh")),
+        db_path=os.getenv("DB_PATH", "posts.db"),
+        check_interval_seconds=int(os.getenv("CHECK_INTERVAL_SECONDS", "30")),
+        # Web: FANPAGES chi de nap lan dau; co the de trong roi dong bo tu Make.
+        fanpages=parse_fanpages(os.getenv("FANPAGES", "")) if os.getenv("FANPAGES", "").strip() else (),
+        max_video_mb=int(os.getenv("MAX_VIDEO_MB", "100")),
+        video_enabled=_bool("VIDEO_ENABLED", False),
+        run_scheduler=_bool("WEB_RUN_SCHEDULER", True),
+        upload_folder=os.getenv("CLOUDINARY_FOLDER", "fanpage").strip() or "fanpage",
+        make_pages_webhook_url=os.getenv("MAKE_PAGES_WEBHOOK_URL", "").strip() or None,
     )

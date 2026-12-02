@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+{% block title %}{{ 'Sửa bài #%d' % post.id if edit else 'Tạo bài' }}{% endblock %}
+{% block head %}<script src="https://cdn.jsdelivr.net/npm/sortablejs@1.15.6/Sortable.min.js" defer></script>{% endblock %}
+{% block content %}
+<h1 class="text-xl font-semibold mb-4">{{ 'Sửa bài #%d' % post.id if edit else ('Nhân bản bài #%d' % post.id if post else 'Tạo bài mới') }}</h1>
+
+<form id="post-form" class="space-y-5" novalidate>
+  <section class="bg-white rounded-2xl border border-slate-200 p-4">
+    <label for="message" class="flex justify-between text-sm font-medium mb-2">
+      <span>Nội dung</span><span id="counter" class="text-slate-400 font-normal">0/{{ max_message }}</span>
+    </label>
+    <textarea id="message" rows="7" maxlength="{{ max_message }}" placeholder="Viết nội dung bài… (Facebook không hỗ trợ in đậm)"
+              class="w-full border border-slate-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500"></textarea>
+  </section>
+
+  <section class="bg-white rounded-2xl border border-slate-200 p-4">
+    <div class="text-sm font-medium mb-2">Ảnh / video</div>
+    <label id="dropzone" for="file-input"
+           class="flex flex-col items-center justify-center gap-1 border-2 border-dashed border-slate-300 rounded-xl p-6 text-sm text-slate-500 cursor-pointer hover:border-blue-400 hover:bg-blue-50/40">
+      <span class="text-2xl">⬆️</span>
+      <span>Bấm hoặc kéo thả file vào đây</span>
+      <span class="text-xs">Tối đa {{ max_photos }} ảnh{% if video_enabled %} <b>hoặc</b> 1 video MP4/MOV ≤ {{ max_video_mb }}MB{% endif %}. Không trộn ảnh và video.</span>
+    </label>
+    <input id="file-input" type="file" multiple class="hidden"
+           accept="image/*{{ ',video/mp4,video/quicktime,.mp4,.mov' if video_enabled }}">
+    {% if not video_enabled %}<p class="mt-2 text-xs text-amber-700">Đăng video đang tắt (cần thêm nhánh “Co video” trên Make rồi bật <code>VIDEO_ENABLED=true</code>).</p>{% endif %}
+    <p id="order-hint" class="mt-3 text-xs text-slate-500 hidden">Kéo thả ảnh để đổi thứ tự. Ảnh đầu tiên là ảnh chính trên Facebook.</p>
+    <div id="media" class="mt-2 grid grid-cols-3 sm:grid-cols-5 gap-2"></div>
+  </section>
+
+  <section class="bg-white rounded-2xl border border-slate-200 p-4 space-y-3">
+    <div class="text-sm font-medium">Thời gian đăng <span class="text-slate-400 font-normal">(giờ Việt Nam)</span></div>
+    <div class="flex flex-wrap gap-4 text-sm">
+      <label class="flex items-center gap-2"><input type="radio" name="when" value="schedule" checked> Hẹn giờ</label>
+      <label class="flex items-center gap-2"><input type="radio" name="when" value="now"> Đăng ngay</label>
+    </div>
+    <input id="scheduled-at" type="datetime-local" step="60"
+           class="border border-slate-300 rounded-lg px-3 py-2 w-full sm:w-auto">
+  </section>
+
+  <section class="bg-white rounded-2xl border border-slate-200 p-4">
+    <div class="text-sm font-medium mb-2">Fanpage {% if not edit %}<span class="text-slate-400 font-normal">(chọn nhiều ⇒ mỗi fanpage 1 bài)</span>{% endif %}</div>
+    <div class="flex flex-wrap gap-2">
+      {% for p in fanpages %}
+      <label class="flex items-center gap-2 border border-slate-300 rounded-lg px-3 py-2 text-sm cursor-pointer has-[:checked]:border-blue-500 has-[:checked]:bg-blue-50">
+        <input type="{{ 'radio' if edit else 'checkbox' }}" name="page" value="{{ p.page_id }}"
+               {{ 'checked' if p.page_id in page_ids or (fanpages|length == 1) }}> {{ p.name }}
+      </label>
+      {% endfor %}
+    </div>
+  </section>
+
+  <p id="error" class="hidden text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg p-3"></p>
+  <div class="flex gap-2 sticky bottom-0 bg-slate-50/90 backdrop-blur py-3">
+    <button id="submit" type="submit" class="px-5 py-2 rounded-lg bg-blue-600 text-white font-medium hover:bg-blue-700 disabled:opacity-50">
+      {{ 'Lưu thay đổi' if edit else 'Lên lịch' }}
+    </button>
+    <a href="/" class="px-5 py-2 rounded-lg border border-slate-300 bg-white">Quay lại</a>
+  </div>
+</form>
+
+<script id="form-data" type="application/json">{{ {
+  'edit': edit,
+  'id': post.id if post else None,
+  'message': post.message if post else '',
+  'images': (post.images | list) if post else [],
+  'video_url': (post.video_url if post and video_enabled else None),
+  'scheduled_local': scheduled_local,
+  'now_local': now_local,
+  'max_video_mb': max_video_mb,
+  'video_enabled': video_enabled,
+  'max_photos': max_photos,
+} | tojson }}</script>
+{% endblock %}
+{% block scripts %}<script src="/static/form.js"></script>{% endblock %}
