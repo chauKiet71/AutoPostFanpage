@@ -24,7 +24,7 @@ from telegram.ext import (
 
 from config import Config, Fanpage, load_config
 from parsing import ParseError, format_dt, parse_when
-from publisher import PublishError, configure_cloudinary, send_to_make, upload_image
+from publisher import PublishError, configure_cloudinary, resolve_webhook, send_to_make, upload_image
 from storage import Storage
 
 logging.basicConfig(format="%(asctime)s %(levelname)s %(name)s: %(message)s", level=logging.INFO)
@@ -377,10 +377,11 @@ async def publish_due_posts(context: ContextTypes.DEFAULT_TYPE) -> None:
     cfg = _cfg(context)
     db = _db(context)
     for post in db.claim_due(datetime.now(timezone.utc)):
+        page_id = post.page_id or cfg.fanpages[0].page_id
         try:
-            await send_to_make(cfg.make_webhook_url, post.message, post.images, cfg.make_api_key,
-                               page_id=post.page_id or cfg.fanpages[0].page_id,
-                               video_url=post.video_url)
+            url, key = resolve_webhook(db, page_id, cfg.make_webhook_url, cfg.make_api_key)
+            await send_to_make(url, post.message, post.images, key,
+                               page_id=page_id, video_url=post.video_url)
         except PublishError as exc:
             log.error("Dang bai #%s that bai: %s", post.id, exc)
             db.mark_failed(post.id, str(exc))
@@ -440,7 +441,7 @@ def main() -> None:
 
     app = Application.builder().token(cfg.telegram_token).build()
     app.bot_data["config"] = cfg
-    app.bot_data["storage"] = Storage(cfg.db_path)
+    app.bot_data["storage"] = Storage(cfg.db_target)
     app.bot_data["storage"].seed_fanpages(cfg.fanpages)
 
     private = filters.ChatType.PRIVATE

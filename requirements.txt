@@ -11,3 +11,6 @@ jinja2>=3.1
 itsdangerous>=2.2
 bcrypt>=4.1
 python-multipart>=0.0.9
+# Database (Neon Postgres khi dat DATABASE_URL)
+psycopg[binary]>=3.2
+psycopg-pool>=3.2

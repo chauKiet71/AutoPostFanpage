@@ -96,6 +96,24 @@ async def send_to_make(
         raise PublishError(f"Make trả lỗi {resp.status_code}: {resp.text[:200]}")
 
 
+NO_WEBHOOK_ERROR = ("Fanpage chưa gán tài khoản Make và chưa có MAKE_WEBHOOK_URL mặc định. "
+                    "Vào trang Fanpage, chọn tài khoản Make cho page này.")
+
+
+def resolve_webhook(db, page_id: str | None, default_url: str | None,
+                    default_key: str | None) -> tuple[str, str | None]:
+    """Webhook gui bai cho 1 fanpage: tai khoan Make duoc gan > webhook mac dinh.
+
+    Nem PublishError neu khong co webhook nao (khong doan bua sang tai khoan khac).
+    """
+    account = db.account_for_page(page_id) if page_id else None
+    if account:
+        return account.webhook_url, account.api_key
+    if default_url:
+        return default_url, default_key
+    raise PublishError(NO_WEBHOOK_ERROR)
+
+
 def build_payload(
     message: str,
     images: list[str] | tuple[str, ...] | str | None,

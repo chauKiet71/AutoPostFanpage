@@ -17,6 +17,43 @@
 {% endif %}
 <p id="msg" class="hidden mb-4 text-sm rounded-lg p-3"></p>
 
+<section class="mb-6 bg-white rounded-2xl border border-slate-200 p-4">
+  <h2 class="font-semibold mb-1">Tài khoản Make</h2>
+  <p class="text-xs text-slate-500 mb-3">
+    Mỗi tài khoản Make có scenario + webhook riêng và phụ trách một nhóm fanpage (credit tính riêng từng tài khoản).
+    Fanpage chưa gán tài khoản sẽ dùng
+    {% if has_default_webhook %}webhook mặc định (<code>MAKE_WEBHOOK_URL</code>){% else %}<b class="text-red-600">— chưa có webhook mặc định, bài sẽ lỗi</b>{% endif %}.
+  </p>
+  <ul class="space-y-2 mb-3">
+    {% for a in accounts %}
+    <li class="border border-slate-200 rounded-xl p-3 flex flex-wrap items-center gap-2">
+      <input value="{{ a.name }}" maxlength="100" onchange="patchAccount({{ a.id }}, {name: this.value})"
+             class="border border-slate-200 rounded-lg px-2 py-1 text-sm font-medium w-48">
+      <span class="text-xs text-slate-500 break-all flex-1 min-w-0">{{ mask_url(a.webhook_url) }}
+        · {{ a.page_count }} fanpage{% if a.api_key %} · có API key{% endif %}</span>
+      <button type="button" onclick="changeWebhook({{ a.id }})"
+              class="px-2 py-1 rounded-lg border border-slate-300 text-xs hover:bg-slate-50">Đổi webhook</button>
+      <button type="button" onclick="deleteAccount({{ a.id }}, {{ a.page_count }})"
+              class="px-2 py-1 rounded-lg border border-red-200 text-red-600 text-xs hover:bg-red-50">Xóa</button>
+    </li>
+    {% else %}
+    <li class="text-sm text-slate-400">Chưa có tài khoản Make nào.</li>
+    {% endfor %}
+  </ul>
+  <form id="acc-form" class="flex flex-wrap gap-2 items-end">
+    <label class="text-xs text-slate-600">Tên
+      <input name="name" required maxlength="100" placeholder="vd. Make Kiet"
+             class="block mt-1 border border-slate-300 rounded-lg px-2 py-1.5 text-sm w-44"></label>
+    <label class="text-xs text-slate-600 flex-1 min-w-[16rem]">Webhook URL
+      <input name="webhook_url" required type="url" placeholder="https://hook.us2.make.com/…"
+             class="block mt-1 w-full border border-slate-300 rounded-lg px-2 py-1.5 text-sm"></label>
+    <label class="text-xs text-slate-600">API key (nếu có)
+      <input name="api_key" autocomplete="off"
+             class="block mt-1 border border-slate-300 rounded-lg px-2 py-1.5 text-sm w-40"></label>
+    <button class="px-4 py-1.5 rounded-lg border border-slate-300 text-sm hover:bg-slate-50">Thêm tài khoản</button>
+  </form>
+</section>
+
 <p class="text-xs text-slate-500 mb-2">
   Bật <b>Hiện</b> để fanpage xuất hiện khi tạo bài (web và bot Telegram). Page mới đồng bộ về mặc định ẩn.
   Chưa thấy fanpage cần dùng: Reauthorize kết nối Facebook trên Make, tích thêm page đó, rồi bấm Đồng bộ.
@@ -37,6 +74,18 @@
         {{ {'env': 'từ FANPAGES', 'make': 'đồng bộ từ Make', 'manual': 'thêm thủ công'}.get(p.source, p.source) }}
         {% if p.synced_at %}· đồng bộ {{ p.synced_at|local }}{% endif %}
       </div>
+      <label class="text-xs text-slate-600 mt-2 inline-flex items-center gap-2">Tài khoản Make:
+        <select onchange="patchPage('{{ p.page_id }}', {make_account_id: this.value ? Number(this.value) : null})"
+                class="border border-slate-200 rounded-lg px-2 py-1 text-xs">
+          <option value="">{{ 'Mặc định (MAKE_WEBHOOK_URL)' if has_default_webhook else '— chưa gán —' }}</option>
+          {% for a in accounts %}
+          <option value="{{ a.id }}" {{ 'selected' if p.make_account_id == a.id }}>{{ a.name }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      {% if not p.make_account_id and not has_default_webhook %}
+      <div class="text-xs text-red-600 mt-1">⚠ Chưa gán tài khoản Make: bài cho page này sẽ không gửi được.</div>
+      {% endif %}
       {% if p.missing %}
       <div class="text-xs text-red-600 mt-1">⚠ Lần đồng bộ gần nhất Make không còn quyền đăng lên page này. Bài cho page này sẽ không được gửi.</div>
       {% endif %}
@@ -55,6 +104,12 @@
   </label>
   <label class="text-xs text-slate-600">Tên
     <input name="name" required maxlength="100" class="block mt-1 border border-slate-300 rounded-lg px-2 py-1.5 text-sm w-56">
+  </label>
+  <label class="text-xs text-slate-600">Tài khoản Make
+    <select name="make_account_id" class="block mt-1 border border-slate-300 rounded-lg px-2 py-1.5 text-sm">
+      <option value="">{{ 'Mặc định' if has_default_webhook else '— chưa gán —' }}</option>
+      {% for a in accounts %}<option value="{{ a.id }}">{{ a.name }}</option>{% endfor %}
+    </select>
   </label>
   <button class="px-4 py-1.5 rounded-lg border border-slate-300 text-sm hover:bg-slate-50">Thêm</button>
   <p class="w-full text-xs text-slate-500">Page ID: Facebook → fanpage → Giới thiệu → Minh bạch trang. Make vẫn cần có quyền đăng lên page này.</p>
@@ -87,7 +142,35 @@
     ev.preventDefault();
     const f = new FormData(ev.target);
     try {
-      await api('POST', '/api/fanpages', {page_id: f.get('page_id'), name: f.get('name')});
+      const acc = f.get('make_account_id');
+      await api('POST', '/api/fanpages', {page_id: f.get('page_id'), name: f.get('name'),
+                                          make_account_id: acc ? Number(acc) : null});
+      location.reload();
+    } catch (e) { say(e.message, false); }
+  });
+  async function patchAccount(id, body) {
+    try { await api('PATCH', `/api/make-accounts/${id}`, body); say('Đã lưu.', true); }
+    catch (e) { say(e.message, false); }
+  }
+  async function changeWebhook(id) {
+    const url = prompt('Webhook URL mới (copy từ module Webhooks trên Make):');
+    if (!url) return;
+    try { await api('PATCH', `/api/make-accounts/${id}`, {webhook_url: url}); location.reload(); }
+    catch (e) { say(e.message, false); }
+  }
+  async function deleteAccount(id, pages) {
+    const note = pages ? ` ${pages} fanpage của tài khoản này sẽ quay về webhook mặc định.` : '';
+    if (!confirm('Xóa tài khoản Make này?' + note)) return;
+    try { await api('DELETE', `/api/make-accounts/${id}`); location.reload(); }
+    catch (e) { say(e.message, false); }
+  }
+  document.getElementById('acc-form').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const f = new FormData(ev.target);
+    try {
+      await api('POST', '/api/make-accounts', {name: f.get('name'), webhook_url: f.get('webhook_url'),
+                                               api_key: f.get('api_key') || null});
+      sessionStorage.setItem('fp-msg', 'Đã thêm tài khoản Make. Giờ chọn tài khoản cho từng fanpage.');
       location.reload();
     } catch (e) { say(e.message, false); }
   });
