@@ -18,7 +18,7 @@ class Fanpage:
 class Config:
     telegram_token: str
     allowed_user_ids: frozenset[int]
-    make_webhook_url: str
+    make_webhook_url: str | None
     make_api_key: str | None
     cloudinary_url: str
     timezone: ZoneInfo
@@ -26,6 +26,11 @@ class Config:
     check_interval_seconds: int
     fanpages: tuple[Fanpage, ...]
     run_scheduler: bool = True
+    database_url: str | None = None  # Postgres (Neon); None = SQLite tai db_path
+
+    @property
+    def db_target(self) -> str:
+        return self.database_url or self.db_path
 
 
 @dataclass(frozen=True)
@@ -34,7 +39,7 @@ class WebConfig:
     admin_password_hash: str
     session_secret: str
     cookie_secure: bool
-    make_webhook_url: str
+    make_webhook_url: str | None  # webhook mac dinh cho fanpage chua gan tai khoan Make
     make_api_key: str | None
     cloudinary_url: str
     timezone: ZoneInfo
@@ -46,6 +51,11 @@ class WebConfig:
     run_scheduler: bool
     upload_folder: str
     make_pages_webhook_url: str | None = None
+    database_url: str | None = None  # Postgres (Neon); None = SQLite tai db_path
+
+    @property
+    def db_target(self) -> str:
+        return self.database_url or self.db_path
 
 
 def _bool(name: str, default: bool) -> bool:
@@ -107,6 +117,13 @@ def parse_fanpages(raw: str) -> tuple[Fanpage, ...]:
     return tuple(pages)
 
 
+def _database_url() -> str | None:
+    url = os.getenv("DATABASE_URL", "").strip()
+    if url and not url.startswith(("postgres://", "postgresql://")):
+        raise SystemExit("DATABASE_URL phai bat dau bang postgresql:// (vd. chuoi ket noi Neon).")
+    return url or None
+
+
 def load_config() -> Config:
     load_dotenv()
 
@@ -120,7 +137,7 @@ def load_config() -> Config:
     return Config(
         telegram_token=_require("TELEGRAM_BOT_TOKEN"),
         allowed_user_ids=allowed,
-        make_webhook_url=_require("MAKE_WEBHOOK_URL"),
+        make_webhook_url=os.getenv("MAKE_WEBHOOK_URL", "").strip() or None,
         make_api_key=os.getenv("MAKE_API_KEY", "").strip() or None,
         cloudinary_url=_cloudinary_url(),
         timezone=ZoneInfo(os.getenv("TIMEZONE", "Asia/Ho_Chi_Minh")),
@@ -128,6 +145,7 @@ def load_config() -> Config:
         check_interval_seconds=int(os.getenv("CHECK_INTERVAL_SECONDS", "30")),
         fanpages=parse_fanpages(os.getenv("FANPAGES", "")),
         run_scheduler=_bool("BOT_RUN_SCHEDULER", True),
+        database_url=_database_url(),
     )
 
 
@@ -144,7 +162,7 @@ def load_web_config() -> WebConfig:
         admin_password_hash=pw_hash,
         session_secret=secret,
         cookie_secure=_bool("SESSION_COOKIE_SECURE", True),
-        make_webhook_url=_require("MAKE_WEBHOOK_URL"),
+        make_webhook_url=os.getenv("MAKE_WEBHOOK_URL", "").strip() or None,
         make_api_key=os.getenv("MAKE_API_KEY", "").strip() or None,
         cloudinary_url=_cloudinary_url(),
         timezone=ZoneInfo(os.getenv("TIMEZONE", "Asia/Ho_Chi_Minh")),
@@ -157,4 +175,5 @@ def load_web_config() -> WebConfig:
         run_scheduler=_bool("WEB_RUN_SCHEDULER", True),
         upload_folder=os.getenv("CLOUDINARY_FOLDER", "fanpage").strip() or "fanpage",
         make_pages_webhook_url=os.getenv("MAKE_PAGES_WEBHOOK_URL", "").strip() or None,
+        database_url=_database_url(),
     )

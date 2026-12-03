@@ -116,13 +116,34 @@ và tương lai" thì chọn luôn, sau này khỏi Reauthorize) → trên web b
 4. **Webhooks → Webhook response**: Status `200`, Body = `{{3.text}}` → mỗi dòng `page_id|tên`.
 5. Scenario **Active**, *Immediately as data arrives*. Mỗi lần bấm Đồng bộ tốn vài credit (khoảng 3–4).
 
+### Nhiều tài khoản Make (mỗi tài khoản webhook riêng)
+Mỗi tài khoản Make chạy **cùng scenario đăng bài** (Export/Import Blueprint), có **webhook riêng** và phụ trách một nhóm fanpage.
+Credit tính riêng từng tài khoản; 1 tài khoản lỗi/tự tắt scenario không ảnh hưởng tài khoản khác.
+
+1. Tài khoản Make mới: **Import Blueprint** → tạo webhook mới (Detect new values, gửi mẫu có `message`, `image_url`, `link`,
+   `page_id`, `photos` với `message`/`image_url` rỗng) → tạo connection Facebook (tài khoản quản trị các page đó) → Active.
+2. Web → **Fanpage** → *Tài khoản Make* → **Thêm tài khoản** (tên + webhook URL + API key nếu có).
+3. Ở từng fanpage chọn **Tài khoản Make** phụ trách.
+
+Khi đăng: bài gửi tới webhook của tài khoản được gán. Fanpage chưa gán dùng `MAKE_WEBHOOK_URL` (mặc định);
+nếu cũng không có `MAKE_WEBHOOK_URL` thì bài bị đánh **Lỗi** (không gửi bừa sang tài khoản khác).
+Webhook URL là bí mật (ai có URL đều đăng bài được): web chỉ hiện dạng rút gọn `https://hook…/…abcd`.
+
+### Database: Neon Postgres
+- Đặt `DATABASE_URL=postgresql://…?sslmode=require` (Neon → Connection string) → app dùng Postgres; để trống → SQLite tại `DB_PATH`.
+- Bảng tự tạo khi khởi động. Web và bot dùng chung database; nhiều tiến trình cùng chạy không đăng trùng bài.
+- **Chuyển dữ liệu cũ** (bài đã hẹn, fanpage) từ SQLite: trong Terminal của container Coolify chạy
+  `python migrate_to_postgres.py /data/posts.db` (sau khi đã đặt `DATABASE_URL`). Chạy lại nhiều lần không bị nhân đôi.
+- Test trên Postgres: đặt `TEST_DATABASE_URL` (nên là 1 branch/database Neon **riêng cho test**) rồi chạy pytest;
+  mỗi lần chạy tạo schema tạm và xóa sau.
+
 ### Chạy song song với bot Telegram
 **Chỉ 1 bộ lập lịch trên 1 database.** Web chạy lịch (`WEB_RUN_SCHEDULER=true`) thì bot đặt `BOT_RUN_SCHEDULER=false`
 (bot chỉ nhận bài, web đăng). Bot vẫn chỉ được chạy 1 instance/token.
 
 ### Triển khai Coolify
 - Build pack **Dockerfile** (có sẵn). Port `3000`, gắn domain + HTTPS. Health check: `/healthz`.
-- Persistent Storage mount `/data`, đặt `DB_PATH=/data/posts.db`.
+- Database: đặt `DATABASE_URL` (Neon). Nếu vẫn dùng SQLite: Persistent Storage mount `/data`, `DB_PATH=/data/posts.db`.
 - Biến môi trường như `.env.example`. Với `ADMIN_PASSWORD_HASH` bật **Is Literal** để Coolify không hiểu sai ký tự `$`.
 - Chỉ **1 replica**. Dừng bot cũ (hoặc tắt lịch của bot) trước khi bật web.
 
@@ -135,7 +156,8 @@ và tương lai" thì chọn luôn, sau này khỏi Reauthorize) → trên web b
 | [hash_password.py](hash_password.py) | Tạo bcrypt hash cho `ADMIN_PASSWORD_HASH` |
 | [bot.py](bot.py) | Bot Telegram, lệnh, vòng kiểm tra lịch (mỗi 30 giây) |
 | [parsing.py](parsing.py) | Đọc dòng thời gian + nội dung |
-| [storage.py](storage.py) | Lưu lịch trong SQLite |
+| [storage.py](storage.py) | Lưu bài, fanpage, tài khoản Make (Neon Postgres hoặc SQLite) |
+| [migrate_to_postgres.py](migrate_to_postgres.py) | Chuyển dữ liệu SQLite → Postgres |
 | [publisher.py](publisher.py) | Upload/ký Cloudinary, kiểm tra + gửi webhook Make |
 | [config.py](config.py) | Đọc `.env` |
 | [tests/](tests/) | Test (`.venv\Scripts\python -m pytest`) |

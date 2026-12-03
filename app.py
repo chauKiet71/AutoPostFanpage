@@ -24,9 +24,9 @@ from pydantic import BaseModel, Field
 from starlette.middleware.sessions import SessionMiddleware
 
 from config import WebConfig, load_web_config
-from publisher import (MAX_PHOTOS, PublishError, cloudinary_credentials, fetch_pages, send_to_make,
-                       sign_upload)
-from storage import CANCELLED, FAILED, PENDING, POSTED, POSTING, Page, Post, Storage
+from publisher import (MAX_PHOTOS, PublishError, cloudinary_credentials, fetch_pages, resolve_webhook,
+                       send_to_make, sign_upload)
+from storage import CANCELLED, FAILED, PENDING, POSTED, POSTING, MakeAccount, Page, Post, Storage
 
 log = logging.getLogger("fanpage-web")
 logging.getLogger("httpx").setLevel(logging.WARNING)
@@ -60,7 +60,8 @@ async def publish_due(db: Storage, cfg: WebConfig, now: datetime | None = None) 
             db.mark_failed(post.id, MISSING_PAGE_ERROR)
             continue
         try:
-            await send_to_make(cfg.make_webhook_url, post.message, post.images, cfg.make_api_key,
+            url, key = resolve_webhook(db, post.page_id, cfg.make_webhook_url, cfg.make_api_key)
+            await send_to_make(url, post.message, post.images, key,
                                page_id=post.page_id, video_url=post.video_url)
         except PublishError as exc:
             log.error("Dang bai #%s that bai: %s", post.id, exc)
@@ -153,11 +154,38 @@ class TimeIn(BaseModel):
 class FanpageIn(BaseModel):
     page_id: str
     name: str
+    make_account_id: int | None = None
 
 
 class FanpagePatch(BaseModel):
     alias: str | None = None
     enabled: bool | None = None
+    make_account_id: int | None = None  # chi ap dung khi gui kem truong nay (null = bo gan)
+
+
+class MakeAccountIn(BaseModel):
+    name: str
+    webhook_url: str
+    api_key: str | None = None
+
+
+class MakeAccountPatch(BaseModel):
+    name: str | None = None
+    webhook_url: str | None = None
+    api_key: str | None = None  # chi ap dung khi gui kem ("" = xoa)
+
+
+def validate_webhook_url(url: str) -> str:
+    url = url.strip()
+    if not url.startswith("https://") or len(url) > 500 or any(ch.isspace() for ch in url):
+        raise ValidationError("Webhook URL phải bắt đầu bằng https:// (copy từ module Webhooks trên Make).")
+    return url
+
+
+def mask_url(url: str) -> str:
+    """Chi hien phan dau + 4 ky tu cuoi: webhook URL la bi mat (ai co URL deu dang bai duoc)."""
+    head, _, tail = url.rpartition("/")
+    return f"{head}/…{tail[-4:]}" if len(tail) > 4 else url
 
 
 class SignIn(BaseModel):
@@ -260,7 +288,7 @@ def post_to_dict(post: Post, tz) -> dict:
 def create_app(cfg: WebConfig | None = None, run_scheduler: bool | None = None) -> FastAPI:
     cfg = cfg or load_web_config()
     cloud_name, cloud_key, cloud_secret = cloudinary_credentials(cfg.cloudinary_url)
-    db = Storage(cfg.db_path)
+    db = Storage(cfg.db_target)
     db.seed_fanpages(cfg.fanpages)
     scheduler_on = cfg.run_scheduler if run_scheduler is None else run_scheduler
     tz = cfg.timezone
@@ -340,7 +368,16 @@ def create_app(cfg: WebConfig | None = None, run_scheduler: bool | None = None) 
     def page_dict(p: Page) -> dict:
         return {"page_id": p.page_id, "name": p.name, "fb_name": p.fb_name, "alias": p.alias,
                 "enabled": p.enabled, "source": p.source, "missing": p.missing,
+                "make_account_id": p.make_account_id, "make_account_name": p.make_account_name,
                 "synced_at": p.synced_at.astimezone(tz).isoformat() if p.synced_at else None}
+
+    def account_dict(a: MakeAccount) -> dict:
+        return {"id": a.id, "name": a.name, "webhook": mask_url(a.webhook_url),
+                "has_api_key": bool(a.api_key), "page_count": a.page_count}
+
+    def check_account(account_id: int | None) -> None:
+        if account_id is not None and not db.get_account(account_id):
+            raise ValidationError("Tài khoản Make không tồn tại.")
 
     def form_ctx() -> dict:
         return {"cloud_name": cloud_name, "max_video_mb": cfg.max_video_mb,
@@ -433,7 +470,8 @@ def create_app(cfg: WebConfig | None = None, run_scheduler: bool | None = None) 
 
     @app.get("/fanpages", response_class=HTMLResponse)
     async def fanpages_page(request: Request):
-        return render(request, "fanpages.html", pages=db.list_fanpages(),
+        return render(request, "fanpages.html", pages=db.list_fanpages(), accounts=db.list_accounts(),
+                      mask_url=mask_url, has_default_webhook=bool(cfg.make_webhook_url),
                       sync_enabled=bool(cfg.make_pages_webhook_url))
 
     @app.get("/api/fanpages")
@@ -457,7 +495,8 @@ def create_app(cfg: WebConfig | None = None, run_scheduler: bool | None = None) 
         pid, name = body.page_id.strip(), body.name.strip()
         if not pid.isdigit() or not name:
             raise ValidationError("Cần Page ID (chỉ gồm số) và tên fanpage.")
-        if not db.add_fanpage(pid, name):
+        check_account(body.make_account_id)
+        if not db.add_fanpage(pid, name, make_account_id=body.make_account_id):
             raise HTTPException(409, "Fanpage này đã có.")
         return page_dict(db.get_fanpage(pid))
 
@@ -465,9 +504,47 @@ def create_app(cfg: WebConfig | None = None, run_scheduler: bool | None = None) 
     async def api_fanpages_update(page_id: str, body: FanpagePatch):
         if body.alias is not None and len(body.alias) > 100:
             raise ValidationError("Tên tối đa 100 ký tự.")
-        if not db.update_fanpage(page_id, alias=body.alias, enabled=body.enabled):
+        extra = {}
+        if "make_account_id" in body.model_fields_set:
+            check_account(body.make_account_id)
+            extra["make_account_id"] = body.make_account_id
+        if not db.update_fanpage(page_id, alias=body.alias, enabled=body.enabled, **extra):
             raise HTTPException(404, "Không tìm thấy fanpage")
         return page_dict(db.get_fanpage(page_id))
+
+    @app.get("/api/make-accounts")
+    async def api_accounts():
+        return [account_dict(a) for a in db.list_accounts()]
+
+    @app.post("/api/make-accounts")
+    async def api_accounts_add(body: MakeAccountIn):
+        name = body.name.strip()
+        if not name or len(name) > 100:
+            raise ValidationError("Cần tên tài khoản Make (tối đa 100 ký tự).")
+        new_id = db.add_account(name, validate_webhook_url(body.webhook_url),
+                                (body.api_key or "").strip() or None)
+        return JSONResponse(account_dict(db.get_account(new_id)), status_code=201)
+
+    @app.patch("/api/make-accounts/{account_id}")
+    async def api_accounts_update(account_id: int, body: MakeAccountPatch):
+        fields: dict = {}
+        if body.name is not None:
+            if not body.name.strip() or len(body.name) > 100:
+                raise ValidationError("Cần tên tài khoản Make (tối đa 100 ký tự).")
+            fields["name"] = body.name.strip()
+        if body.webhook_url is not None:
+            fields["webhook_url"] = validate_webhook_url(body.webhook_url)
+        if "api_key" in body.model_fields_set:
+            fields["api_key"] = (body.api_key or "").strip() or None
+        if not db.update_account(account_id, **fields):
+            raise HTTPException(404, "Không tìm thấy tài khoản Make")
+        return account_dict(db.get_account(account_id))
+
+    @app.delete("/api/make-accounts/{account_id}")
+    async def api_accounts_delete(account_id: int):
+        if not db.delete_account(account_id):
+            raise HTTPException(404, "Không tìm thấy tài khoản Make")
+        return {"id": account_id}
 
     @app.post("/api/cloudinary/sign")
     async def api_sign(body: SignIn):
