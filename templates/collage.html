@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% block title %}Ghép ảnh{% endblock %}
+{% block content %}
+{% set tabs = [
+  ('four', '4 ảnh', 'Mỗi ảnh ghép lấy ngẫu nhiên 2 ảnh từ mỗi folder và xếp chéo nhau (JPG 1080×1920).', 'Ghép ảnh',
+   [('people', '🧍', 'Folder ảnh Người'), ('knowledge', '📚', 'Folder ảnh Tri thức')]),
+  ('one', '1 ảnh', 'Mỗi ảnh lấy ngẫu nhiên 1 ảnh trong folder, cắt vừa khung 1080×1920 rồi chèn chữ (JPG).', 'Tạo ảnh',
+   [('single', '🖼️', 'Folder ảnh')]),
+] %}
+<div class="flex flex-wrap items-center gap-3 mb-1">
+  <h1 class="text-xl font-semibold">Ghép ảnh</h1>
+  <div class="flex bg-white rounded-xl border border-slate-200 p-1 text-sm" role="group" aria-label="Kiểu ảnh">
+    {% for tab, label, _d, _b, _f in tabs %}
+    <button type="button" data-tab="{{ tab }}" aria-pressed="{{ 'true' if loop.first else 'false' }}"
+            class="px-3 py-1.5 rounded-lg whitespace-nowrap aria-pressed:bg-blue-600 aria-pressed:text-white">{{ label }}</button>
+    {% endfor %}
+  </div>
+</div>
+
+{% for tab, _l, description, button, folders in tabs %}
+<div id="{{ tab }}-panel" {{ 'hidden' if not loop.first }}>
+  <p class="text-sm text-slate-500 mb-4">{{ description }} Ảnh gốc không rời khỏi máy bạn.</p>
+  <section class="bg-white rounded-2xl border border-slate-200 p-4 space-y-4">
+    <div class="grid {{ 'sm:grid-cols-2' if folders|length > 1 }} gap-3">
+      {% for key, icon, title in folders %}
+      <label for="{{ key }}-input"
+             class="flex flex-col items-center justify-center gap-1 text-center border-2 border-dashed border-slate-300 rounded-xl p-5 text-sm cursor-pointer hover:border-blue-400 hover:bg-blue-50/40 focus-within:ring-2 focus-within:ring-blue-500">
+        <span class="text-2xl" aria-hidden="true">{{ icon }}</span>
+        <span class="font-medium">{{ title }}</span>
+        <span id="{{ key }}-info" class="text-xs text-slate-500" aria-live="polite">Bấm để chọn folder</span>
+        <input id="{{ key }}-input" type="file" webkitdirectory multiple class="sr-only">
+      </label>
+      {% endfor %}
+    </div>
+    <p data-folder-note class="text-xs text-slate-500"></p>
+    <label class="block text-sm">
+      <span class="block font-medium mb-1">Chữ giữa ảnh <span class="text-slate-400 font-normal">(không bắt buộc)</span></span>
+      <textarea id="{{ tab }}-text" rows="4" placeholder="Để trống nếu không cần chữ" style="field-sizing:content;min-height:7rem;max-height:60vh"
+                class="w-full border border-slate-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500"></textarea>
+      <span class="block text-xs text-slate-500 mt-1">Chữ trắng viền đen, tự chỉnh cỡ cho vừa. Nhấn Enter để xuống dòng. Chữ này dùng cho tất cả ảnh bên dưới.</span>
+    </label>
+    <div class="flex flex-wrap items-end gap-3">
+      <label class="text-sm">
+        <span class="block font-medium mb-1">Số ảnh cần tạo</span>
+        <input id="{{ tab }}-count" type="number" min="1" max="50" value="4" class="w-28 border border-slate-300 rounded-lg px-3 py-2">
+      </label>
+      <button id="{{ tab }}-generate" type="button" class="px-5 py-2 rounded-lg bg-blue-600 text-white font-medium hover:bg-blue-700 disabled:opacity-50">{{ button }}</button>
+      <span id="{{ tab }}-status" class="text-sm text-slate-500 py-2" aria-live="polite"></span>
+    </div>
+    <p id="{{ tab }}-error" role="alert" class="hidden text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg p-3"></p>
+  </section>
+  <div id="{{ tab }}-results" class="mt-5 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4"></div>
+</div>
+{% endfor %}
+{% endblock %}
+{% block scripts %}
+<script src="/static/collage-core.js"></script>
+<script src="/static/collage.js"></script>
+{% endblock %}

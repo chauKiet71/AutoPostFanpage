@@ -94,6 +94,20 @@ Lệnh: `/dangbai` (bài mới) · `/list` (bài đang chờ) · `/huy 3` (hủy
   Bài thiếu nội dung/media/fanpage bị đánh **Lỗi** chứ không gửi sang Make (request rỗng làm Make tự tắt scenario).
 - "Đã gửi Make" = Make đã nhận (`Accepted`), **chưa chắc** đã lên Facebook. Kiểm tra History trên Make nếu nghi ngờ.
 
+### Ghép ảnh (trang **Ghép ảnh**)
+
+Có 2 tab, mỗi tab có folder, chữ và kết quả riêng:
+- **1 ảnh**: chọn 1 folder, mỗi ảnh tạo ra lấy ngẫu nhiên 1 ảnh trong folder, cắt vừa khung 1080×1920 rồi chèn chữ.
+- **4 ảnh**: ghép 2×2 như bên dưới.
+
+Chọn folder ảnh Người và folder ảnh Tri thức trên máy (tính cả folder con), nhập số ảnh rồi bấm **Ghép ảnh**.
+Mỗi ảnh ghép là JPG 1080×1920 gồm 2 ảnh mỗi folder, xếp chéo nhau. Có thể **Đổi ảnh khác**, **Đảo chéo**,
+**Tải về** hoặc **Tạo bài** (lúc này ảnh ghép mới được upload lên Cloudinary). Ảnh HEIC bị bỏ qua: hãy đổi sang JPG.
+Trên Chrome/Edge máy tính, folder đã chọn được **nhớ cho lần sau** (chỉ lưu quyền mở folder trong trình duyệt, không sao chép ảnh);
+ảnh mới thêm vào folder tự được dùng. Trình duyệt có thể hỏi lại quyền: chọn "Cho phép trong mọi lần truy cập".
+**Chữ giữa ảnh** (không bắt buộc, không giới hạn độ dài): chữ trắng viền đen ở chính giữa, tự xuống dòng và chỉnh cỡ cho vừa.
+Sửa chữ thì các ảnh đã ghép tự cập nhật.
+
 ### Video
 Mặc định **tắt** (`VIDEO_ENABLED=false`): Make chưa có nhánh video, nên bài video sẽ lọt vào nhánh "Chi chu" và chỉ
 đăng chữ. Làm theo [docs/PROMPT_WEB_APP.md](docs/PROMPT_WEB_APP.md) mục 5 (thêm nhánh **Co video** → *Upload a Video*,
@@ -161,3 +175,28 @@ Webhook URL là bí mật (ai có URL đều đăng bài được): web chỉ hi
 | [publisher.py](publisher.py) | Upload/ký Cloudinary, kiểm tra + gửi webhook Make |
 | [config.py](config.py) | Đọc `.env` |
 | [tests/](tests/) | Test (`.venv\Scripts\python -m pytest`) |
+
+## Báo cáo fanpage (follow + lượt xem reel)
+
+Lấy **tên fanpage, số follow và lượt xem 5 reel mới nhất**:
+- Bot Telegram: gõ `/baocao`, hoặc đặt `REPORT_TIME=08:00` để bot tự gửi mỗi sáng.
+- Web app: mục **Số liệu** trên thanh menu (số liệu lưu tạm 5 phút, bấm **Làm mới** để lấy lại).
+
+Make không làm được việc này: module Facebook Pages không có lệnh liệt kê reel hay xem lượt xem.
+Vì vậy app gọi thẳng Facebook Graph API bằng **Page Access Token**. Cách lấy (một lần):
+
+1. Vào <https://developers.facebook.com/apps> → **Create App** → chọn loại **Business** (hoặc "Other" → Business).
+   Mở **App settings → Basic**, chép **App ID** và **App Secret** vào `.env` (`FB_APP_ID`, `FB_APP_SECRET`).
+2. Mở **Graph API Explorer** (<https://developers.facebook.com/tools/explorer>), chọn app vừa tạo,
+   ở **Permissions** thêm `pages_show_list`, `pages_read_engagement`, `read_insights` → **Generate Access Token**,
+   tick các fanpage cần báo cáo → chép token (User Token).
+3. Chạy và dán token khi được hỏi:
+   ```powershell
+   .venv\Scripts\python get_page_tokens.py
+   ```
+   Script đổi sang token dài hạn rồi in dòng `FB_PAGE_TOKENS=...`: dán vào `.env` (và biến môi trường trên Coolify),
+   rồi khởi động lại bot/web. Token page lấy kiểu này **không hết hạn**, trừ khi đổi mật khẩu Facebook
+   hoặc gỡ quyền app. Khi đó báo cáo sẽ ghi "Token hết hạn": chạy lại bước 2–3.
+
+Bạn là admin của fanpage nên app để ở chế độ Development là đủ, không cần gửi Meta duyệt (App Review).
+Lượt xem do Facebook tính, thường trễ vài giờ.

@@ -489,3 +489,51 @@ def test_publish_due_skips_pages_make_lost(cfg, make_calls):
     assert make_calls == [{"message": "a", "page_id": "111"}]
     assert db.get(ok).status == POSTED
     assert db.get(lost).status == FAILED and "Reauthorize" in db.get(lost).error
+
+
+# ---------- Ghep anh ----------
+
+def test_collage_page(client):
+    assert client.get("/collage", follow_redirects=False).status_code == 303  # can dang nhap
+    login(client)
+    html = client.get("/collage").text
+    assert 'id="people-input"' in html and 'id="knowledge-input"' in html
+    # 2 tab: 4 anh va 1 anh, moi tab co o chu + nut tao rieng; tab 1 anh an luc dau
+    assert 'id="single-input"' in html
+    for tab in ("four", "one"):
+        for part in ("panel", "text", "count", "generate", "status", "error", "results"):
+            assert html.count(f'id="{tab}-{part}"') == 1
+        assert f'data-tab="{tab}"' in html
+    assert 'id="one-panel" hidden' in html and 'id="four-panel" hidden' not in html
+    assert 'href="/collage"' in client.get("/").text
+
+
+# ---------- Bao cao fanpage ----------
+
+def test_reports_page_without_tokens(authed):
+    r = authed.get("/reports")
+    assert r.status_code == 200 and "FB_PAGE_TOKENS" in r.text
+
+
+def test_reports_page_shows_stats_and_caches(tmp_path, monkeypatch):
+    import insights
+    calls = []
+
+    async def fake_fetch(tokens, **kw):
+        calls.append(tokens)
+        return [insights.PageReport("111", "Kiet <LEs>", 2500, (
+            insights.ReelStat("r1", "Reel đầu", datetime(2026, 12, 3, 2, tzinfo=timezone.utc), 1234,
+                              "https://www.facebook.com/reel/1"),)),
+                insights.PageReport("222", "222", None, error="Token hết hạn")]
+
+    monkeypatch.setattr(webapp, "fetch_reports", fake_fetch)
+    cfg = make_cfg(tmp_path, fb_page_tokens={"111": "a", "222": "b"})
+    with TestClient(webapp.create_app(cfg, run_scheduler=False)) as c:
+        login(c)
+        html = c.get("/reports").text
+        assert "Kiet &lt;LEs&gt;" in html and "2.500" in html and "1.234" in html
+        assert "03/12/2026 09:00" in html and "Token hết hạn" in html
+        c.get("/reports")
+        assert len(calls) == 1  # cache 5 phut
+        c.get("/reports?refresh=1")
+        assert len(calls) == 2

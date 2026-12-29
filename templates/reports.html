@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% block title %}Số liệu fanpage{% endblock %}
+{% block content %}
+<div class="flex flex-wrap items-center gap-2 mb-4">
+  <h1 class="text-xl font-semibold mr-auto">Số liệu fanpage</h1>
+  {% if fetched_at %}<span class="text-xs text-slate-500">Cập nhật {{ fetched_at|local }}</span>{% endif %}
+  {% if has_tokens %}
+  <a href="/reports?refresh=1" class="px-4 py-2 rounded-lg bg-blue-600 text-white text-sm font-medium hover:bg-blue-700">🔄 Làm mới</a>
+  {% endif %}
+</div>
+
+{% if not has_tokens %}
+<p class="text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-lg p-3">
+  Chưa cấu hình <code>FB_PAGE_TOKENS</code>. Chạy <code>python get_page_tokens.py</code> để lấy Page Access Token
+  (xem README, mục “Báo cáo fanpage”), điền vào <code>.env</code> rồi khởi động lại web.
+</p>
+{% endif %}
+
+<div class="space-y-4">
+  {% for rp in reports %}
+  <section class="bg-white rounded-2xl border {{ 'border-red-300' if rp.error else 'border-slate-200' }} p-4">
+    {% if rp.error %}
+      <h2 class="font-semibold">⚠️ Page {{ rp.page_id }}</h2>
+      <p class="text-sm text-red-600 mt-1">{{ rp.error }}</p>
+    {% else %}
+      <div class="flex flex-wrap items-baseline gap-3 mb-3">
+        <h2 class="font-semibold text-lg mr-auto">{{ rp.name }}</h2>
+        <span class="text-sm text-slate-600">👥 <b class="text-slate-900">{{ fmt_num(rp.followers) }}</b> follow</span>
+        {% if rp.reels %}<span class="text-sm text-slate-600">▶️ <b class="text-slate-900">{{ fmt_num(rp.total_views) }}</b> view / {{ rp.reels|length }} reel</span>{% endif %}
+      </div>
+      {% if rp.reel_error %}
+        <p class="text-sm text-amber-700">Không lấy được reel: {{ rp.reel_error }}</p>
+      {% elif not rp.reels %}
+        <p class="text-sm text-slate-400">Chưa có reel nào.</p>
+      {% else %}
+      <table class="w-full text-sm">
+        <thead><tr class="text-left text-xs text-slate-500 border-b border-slate-100">
+          <th class="py-1 pr-2 w-8">#</th><th class="py-1 pr-2 w-28">Ngày đăng</th><th class="py-1 pr-2">Reel</th>
+          <th class="py-1 text-right w-24">Lượt xem</th></tr></thead>
+        <tbody>
+        {% for r in rp.reels %}
+          <tr class="border-b border-slate-50">
+            <td class="py-1.5 pr-2 text-slate-400">{{ loop.index }}</td>
+            <td class="py-1.5 pr-2 whitespace-nowrap">{{ r.created|local }}</td>
+            <td class="py-1.5 pr-2">
+              {% set label = short_text(r.description, 70) or '(không mô tả)' %}
+              {% if r.url %}<a href="{{ r.url }}" target="_blank" rel="noopener" class="text-blue-600 hover:underline">{{ label }}</a>{% else %}{{ label }}{% endif %}
+            </td>
+            <td class="py-1.5 text-right font-medium">{{ fmt_num(r.views) }}</td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+      {% endif %}
+    {% endif %}
+  </section>
+  {% endfor %}
+</div>
+<p class="text-xs text-slate-400 mt-4">Lượt xem do Facebook tính, thường trễ vài giờ. Số liệu lưu tạm 5 phút.</p>
+{% endblock %}

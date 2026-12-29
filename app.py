@@ -24,6 +24,7 @@ from pydantic import BaseModel, Field
 from starlette.middleware.sessions import SessionMiddleware
 
 from config import WebConfig, load_web_config
+from insights import fetch_reports, fmt_num, short_text
 from publisher import (MAX_PHOTOS, PublishError, cloudinary_credentials, fetch_pages, resolve_webhook,
                        send_to_make, sign_upload)
 from storage import CANCELLED, FAILED, PENDING, POSTED, POSTING, MakeAccount, Page, Post, Storage
@@ -465,6 +466,24 @@ def create_app(cfg: WebConfig | None = None, run_scheduler: bool | None = None) 
         return render(request, "calendar.html", weeks=weeks, by_day=by_day, first=first, today=today,
                       prev_m=(first - timedelta(days=1)).strftime("%Y-%m"),
                       next_m=(first + timedelta(days=days_in)).strftime("%Y-%m"), page_id=page_id)
+
+    @app.get("/collage", response_class=HTMLResponse)
+    async def collage_page(request: Request):
+        return render(request, "collage.html")
+
+    report_cache: dict = {"at": 0.0, "data": None}
+    REPORT_TTL = 300  # giay; tranh goi Facebook moi lan tai trang
+
+    @app.get("/reports", response_class=HTMLResponse)
+    async def reports_page(request: Request, refresh: bool = False):
+        reports, fetched_at = [], None
+        if cfg.fb_page_tokens:
+            if refresh or not report_cache["data"] or time.monotonic() - report_cache["at"] > REPORT_TTL:
+                report_cache["data"] = (await fetch_reports(cfg.fb_page_tokens), datetime.now(timezone.utc))
+                report_cache["at"] = time.monotonic()
+            reports, fetched_at = report_cache["data"]
+        return render(request, "reports.html", reports=reports, fetched_at=fetched_at,
+                      has_tokens=bool(cfg.fb_page_tokens), fmt_num=fmt_num, short_text=short_text)
 
     # ----- API -----
 
