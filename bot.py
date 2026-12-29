@@ -23,6 +23,7 @@ from telegram.ext import (
 )
 
 from config import Config, Fanpage, load_config
+from insights import fetch_reports, format_report_html
 from parsing import ParseError, format_dt, parse_when
 from publisher import PublishError, configure_cloudinary, resolve_webhook, send_to_make, upload_image
 from storage import Storage
@@ -51,6 +52,7 @@ HELP_TEXT = (
     "/huybo – hủy bài đang soạn\n"
     "/list – xem các bài đang chờ đăng\n"
     "/huy &lt;số&gt; – hủy bài đã hẹn, ví dụ <code>/huy 3</code>\n"
+    "/baocao – số follow và lượt xem 5 reel mới nhất của fanpage\n"
     "/help – xem hướng dẫn"
 )
 
@@ -371,6 +373,49 @@ async def draft_timeout(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
         )
 
 
+# ---------- Bao cao fanpage ----------
+
+TELEGRAM_LIMIT = 4000
+
+
+def split_message(text: str, limit: int = TELEGRAM_LIMIT) -> list[str]:
+    """Chia bao cao dai theo doan (moi fanpage 1 doan) cho vua gioi han 4096 ky tu cua Telegram."""
+    chunks: list[str] = []
+    for block in text.split("\n\n"):
+        if chunks and len(chunks[-1]) + 2 + len(block) <= limit:
+            chunks[-1] += "\n\n" + block
+        else:
+            chunks.append(block[:limit])
+    return chunks
+
+
+async def _send_report(context: ContextTypes.DEFAULT_TYPE, chat_ids) -> None:
+    cfg = _cfg(context)
+    reports = await fetch_reports(cfg.fb_page_tokens)
+    for chunk in split_message(format_report_html(reports, cfg.timezone)):
+        for chat_id in chat_ids:
+            try:
+                await context.bot.send_message(chat_id, chunk, parse_mode=ParseMode.HTML,
+                                               disable_web_page_preview=True)
+            except Exception:
+                log.exception("Khong gui duoc bao cao toi chat %s", chat_id)
+
+
+@authorized
+async def cmd_report(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not _cfg(context).fb_page_tokens:
+        await update.effective_message.reply_text(
+            "Chưa cấu hình FB_PAGE_TOKENS. Chạy python get_page_tokens.py để lấy token fanpage "
+            "rồi điền vào file .env và khởi động lại bot.")
+        return
+    await update.effective_message.reply_text("⏳ Đang lấy số liệu từ Facebook…")
+    await _send_report(context, [update.effective_chat.id])
+
+
+async def daily_report(context: ContextTypes.DEFAULT_TYPE) -> None:
+    await _send_report(context, sorted(_cfg(context).allowed_user_ids))
+
+
 # ---------- Dang bai ----------
 
 async def publish_due_posts(context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -449,6 +494,7 @@ def main() -> None:
     app.add_handler(CommandHandler(["start", "help"], cmd_help, filters=private))
     app.add_handler(CommandHandler("list", cmd_list, filters=private))
     app.add_handler(CommandHandler(["huy", "cancel"], cmd_cancel, filters=private))
+    app.add_handler(CommandHandler(["baocao", "report"], cmd_report, filters=private))
     app.add_handler(build_conversation())
     app.add_handler(MessageHandler(TEXT & private, outside_conversation))
 
@@ -456,6 +502,9 @@ def main() -> None:
         app.job_queue.run_repeating(publish_due_posts, interval=cfg.check_interval_seconds, first=5)
     else:
         log.warning("BOT_RUN_SCHEDULER=false: bot chi luu bai, web app se dang bai.")
+    if cfg.report_time and cfg.fb_page_tokens:
+        app.job_queue.run_daily(daily_report, time=cfg.report_time.replace(tzinfo=cfg.timezone))
+        log.info("Bao cao fanpage hang ngay luc %s.", cfg.report_time.strftime("%H:%M"))
     log.info("Bot dang chay. Nhan Ctrl+C de dung.")
     app.run_polling(allowed_updates=Update.ALL_TYPES)
 

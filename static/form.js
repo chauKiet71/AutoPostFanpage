@@ -22,6 +22,11 @@
   // ---------- Khoi tao ----------
   message.value = D.message || '';
   for (const url of D.images || []) items.push({ key: newKey(), kind: 'image', url, preview: thumb(url), progress: null });
+  if (!D.edit && new URLSearchParams(location.search).has('collage')) { // tu trang Ghep anh
+    for (const url of JSON.parse(sessionStorage.getItem('collageImages') || '[]')) {
+      items.push({ key: newKey(), kind: 'image', url, preview: thumb(url), progress: null });
+    }
+  }
   if (D.video_url) items.push({ key: newKey(), kind: 'video', url: D.video_url, preview: thumb(D.video_url, true), progress: null });
 
   const pad = (n) => String(n).padStart(2, '0');
@@ -143,26 +148,7 @@
   }
 
   async function upload(file, it) {
-    const sig = await api('POST', '/api/cloudinary/sign', { resource_type: it.kind });
-    const fd = new FormData();
-    fd.append('file', file);
-    fd.append('api_key', sig.api_key);
-    fd.append('signature', sig.signature);
-    for (const [k, v] of Object.entries(sig.params)) fd.append(k, v);
-    const result = await new Promise((resolve, reject) => {
-      const xhr = new XMLHttpRequest();
-      xhr.open('POST', sig.upload_url);
-      xhr.upload.onprogress = (e) => { if (e.lengthComputable) setProgress(it.key, Math.round((e.loaded / e.total) * 100)); };
-      xhr.onload = () => {
-        let data = {};
-        try { data = JSON.parse(xhr.responseText); } catch (_) { /* bo qua */ }
-        if (xhr.status === 200 && data.secure_url) resolve(data);
-        else reject(new Error((data.error && data.error.message) || `Upload lỗi (${xhr.status})`));
-      };
-      xhr.onerror = () => reject(new Error('Mất kết nối khi upload'));
-      xhr.send(fd);
-    });
-    it.url = result.secure_url;
+    it.url = await uploadToCloudinary(file, it.kind, (pct) => setProgress(it.key, pct));
     it.progress = null;
   }
 

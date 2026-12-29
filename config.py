@@ -2,7 +2,8 @@
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from datetime import time
 from zoneinfo import ZoneInfo
 
 from dotenv import load_dotenv
@@ -27,6 +28,8 @@ class Config:
     fanpages: tuple[Fanpage, ...]
     run_scheduler: bool = True
     database_url: str | None = None  # Postgres (Neon); None = SQLite tai db_path
+    fb_page_tokens: dict[str, str] = field(default_factory=dict)  # page_id -> Page Access Token
+    report_time: time | None = None  # gio gui bao cao fanpage hang ngay; None = tat
 
     @property
     def db_target(self) -> str:
@@ -52,6 +55,7 @@ class WebConfig:
     upload_folder: str
     make_pages_webhook_url: str | None = None
     database_url: str | None = None  # Postgres (Neon); None = SQLite tai db_path
+    fb_page_tokens: dict[str, str] = field(default_factory=dict)  # page_id -> Page Access Token
 
     @property
     def db_target(self) -> str:
@@ -117,6 +121,34 @@ def parse_fanpages(raw: str) -> tuple[Fanpage, ...]:
     return tuple(pages)
 
 
+def parse_fb_tokens(raw: str) -> dict[str, str]:
+    """FB_PAGE_TOKENS="PageID=token;PageID=token" -> {page_id: token} (giu thu tu)."""
+    tokens: dict[str, str] = {}
+    for item in raw.split(";"):
+        item = item.strip()
+        if not item:
+            continue
+        page_id, sep, token = item.partition("=")
+        page_id, token = page_id.strip(), token.strip()
+        if not sep or not page_id.isdigit() or not token:
+            raise SystemExit("FB_PAGE_TOKENS sai dinh dang. Dung dang: PageID=token;PageID=token "
+                             "(chay python get_page_tokens.py de tao).")
+        tokens[page_id] = token
+    return tokens
+
+
+def parse_report_time(raw: str) -> time | None:
+    """REPORT_TIME="08:00" -> time(8, 0); de trong = tat bao cao tu dong."""
+    raw = raw.strip()
+    if not raw:
+        return None
+    hh, sep, mm = raw.replace("h", ":").partition(":")
+    try:
+        return time(int(hh), int(mm or 0))
+    except ValueError:
+        raise SystemExit("REPORT_TIME phai co dang HH:MM, vd. 08:00") from None
+
+
 def _database_url() -> str | None:
     url = os.getenv("DATABASE_URL", "").strip()
     if url and not url.startswith(("postgres://", "postgresql://")):
@@ -146,6 +178,8 @@ def load_config() -> Config:
         fanpages=parse_fanpages(os.getenv("FANPAGES", "")),
         run_scheduler=_bool("BOT_RUN_SCHEDULER", True),
         database_url=_database_url(),
+        fb_page_tokens=parse_fb_tokens(os.getenv("FB_PAGE_TOKENS", "")),
+        report_time=parse_report_time(os.getenv("REPORT_TIME", "")),
     )
 
 
@@ -176,4 +210,5 @@ def load_web_config() -> WebConfig:
         upload_folder=os.getenv("CLOUDINARY_FOLDER", "fanpage").strip() or "fanpage",
         make_pages_webhook_url=os.getenv("MAKE_PAGES_WEBHOOK_URL", "").strip() or None,
         database_url=_database_url(),
+        fb_page_tokens=parse_fb_tokens(os.getenv("FB_PAGE_TOKENS", "")),
     )
